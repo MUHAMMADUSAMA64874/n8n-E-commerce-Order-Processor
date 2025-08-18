@@ -1,0 +1,368 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "functionCode": "let rawItems = $json.query?.items;\n\n// If no items, stop\nif (!rawItems) {\n  throw new Error(\"'items' field is missing in the query parameters\");\n}\n\n// Parse if it's a string\nif (typeof rawItems === \"string\") {\n  try {\n    rawItems = JSON.parse(rawItems);\n  } catch (error) {\n    throw new Error(\"'items' is not valid JSON\");\n  }\n}\n\n// Ensure it's an array\nif (!Array.isArray(rawItems)) {\n  throw new Error(\"'items' must be an array\");\n}\n\n// Validate each item\nconst validatedItems = rawItems.map(item => {\n  if (!item.sku || !item.qty) {\n    throw new Error(\"Each item must have 'sku' and 'qty' properties\");\n  }\n  if (isNaN(Number(item.qty))) {\n    throw new Error(`Quantity for SKU ${item.sku} must be a number`);\n  }\n  return {\n    sku: String(item.sku).trim(),\n    qty: Math.max(0, Number(item.qty))\n  };\n});\n\n// Map into n8n items\nreturn validatedItems.map(item => ({\n  json: item\n}));"
+      },
+      "name": "Parse Order Items",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -1984,
+        320
+      ],
+      "id": "9d1cb093-92fd-48c9-a84a-fdbc41bfcd35"
+    },
+    {
+      "parameters": {
+        "path": "order-webhook",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Order Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -2208,
+        320
+      ],
+      "webhookId": "order-webhook",
+      "id": "19c4d90a-3ec4-446e-8ba2-e5b974e2b28f"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"status\": \"{{ $('Check Stock Status').item.json.status }}\",\n  \"message\": \"{{ $('Check Stock Status').item.json.responseMessage }}\",\n  \"orderId\": \"{{ $('Check Stock Status').item.json.orderId }}\"\n}\n",
+        "options": {}
+      },
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        -416,
+        320
+      ],
+      "id": "7ca86cbe-b31c-4b01-a3fe-cdae2e060101"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "00db122c-33e3-4e98-b023-0e74b66025f9",
+              "leftValue": "={{ $json.packingList[0].quantity }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            },
+            {
+              "id": "71eaf524-e8f1-4065-acd8-4b89390c377f",
+              "leftValue": "={{ $json.outOfStockItems[0] }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "All Items In Stock?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -1312,
+        320
+      ],
+      "id": "46f4563e-e7db-435e-859e-ea038ee43540"
+    },
+    {
+      "parameters": {
+        "functionCode": "// Get inventory from Google Sheets\nconst inventory = $items(\"Get Inventory\")\n  .map(item => item.json)\n  .filter(item => typeof item.SKU === 'string' && item.SKU.trim() !== '');\n\n// Get ordered items\nconst orderItems = $items(\"Parse Order Items\")\n  .map(item => item.json)\n  .filter(item => typeof item.sku === 'string' && item.sku.trim() !== '' && Number(item.qty) > 0);\n\n// Initialize tracking variables\nlet packingList = [];\nlet outOfStockItems = [];\nlet allInStock = true;\n\n// Process each ordered item\norderItems.forEach(orderItem => {\n  // Find matching inventory item (case-insensitive)\n  const invItem = inventory.find(inv => \n    inv.SKU.toUpperCase().trim() === orderItem.sku.toUpperCase().trim()\n  );\n  \n  if (invItem) {\n    const currentStock = Number(invItem.Stock) || 0;\n    const requestedQty = Number(orderItem.qty);\n    \n    if (currentStock >= requestedQty) {\n      // Item is in stock - add to packing list\n      packingList.push({\n        sku: invItem.SKU,\n        productName: invItem['Product Name'],\n        quantity: requestedQty,\n        availableStock: currentStock\n      });\n    } else {\n      // Item is out of stock or insufficient quantity\n      allInStock = false;\n      outOfStockItems.push({\n        sku: invItem.SKU,\n        productName: invItem['Product Name'],\n        requested: requestedQty,\n        available: currentStock,\n        shortage: requestedQty - currentStock\n      });\n    }\n  } else {\n    // SKU not found in inventory\n    allInStock = false;\n    outOfStockItems.push({\n      sku: orderItem.sku,\n      productName: 'UNKNOWN PRODUCT',\n      requested: orderItem.qty,\n      available: 0,\n      shortage: orderItem.qty\n    });\n  }\n});\n\n// Calculate totals\nconst totalItemsOrdered = orderItems.reduce((sum, item) => sum + Number(item.qty), 0);\nconst totalItemsInPacking = packingList.reduce((sum, item) => sum + item.quantity, 0);\nconst totalItemsOutOfStock = outOfStockItems.reduce((sum, item) => sum + item.shortage, 0);\n\nreturn [{\n  json: {\n    allInStock,\n    packingList,\n    outOfStockItems,\n    orderSummary: {\n      totalItemsOrdered,\n      totalItemsInPacking,\n      totalItemsOutOfStock,\n      uniqueSkusOrdered: orderItems.length,\n      uniqueSkusInPacking: packingList.length,\n      uniqueSkusOutOfStock: outOfStockItems.length\n    }\n  }\n}];"
+      },
+      "name": "Inventory Check",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -1536,
+        320
+      ],
+      "id": "9fa26490-9378-4692-9d24-fbbda56cc8af"
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "sheetId": "17fUK-NFBLnUvTVBmzVp1zyqXtQjVZDaOeBXIPWilHCM",
+        "range": "A:C",
+        "options": {}
+      },
+      "name": "Get Inventory",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 1,
+      "position": [
+        -1760,
+        320
+      ],
+      "id": "861a51ac-257a-45ea-9285-ef3a783f9b4d",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "tWa13zMJP5nJABEu",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "// Get data from Inventory Check node\nconst inventoryData = $node['Inventory Check'].json;\nconst orderItems = $items('Parse Order Items').map(item => item.json);\n\n// Create order ID\nconst orderId = `ORD-${new Date().getTime()}`;\nconst timestamp = new Date().toLocaleString('en-US', {\n  timeZone: 'Asia/Karachi',\n  year: 'numeric',\n  month: 'long', \n  day: 'numeric',\n  hour: '2-digit',\n  minute: '2-digit'\n});\n\n// Determine order status and message\nlet orderStatus, responseMessage;\nif (inventoryData.allInStock) {\n  orderStatus = 'SUCCESS';\n  responseMessage = 'Order processed successfully. All items are in stock and ready for fulfillment.';\n} else {\n  orderStatus = 'PARTIAL_STOCK';\n  responseMessage = 'Order processed with stock issues. Some items are unavailable or have insufficient stock.';\n}\n\n// Create comprehensive fulfillment record\nconst fulfillmentRecord = {\n  orderId,\n  orderDate: timestamp,\n  status: orderStatus,\n  orderStatus: orderStatus,\n  responseMessage: responseMessage,\n  \n  // Original order details\n  originalOrder: orderItems.map(item => ({\n    sku: item.sku,\n    quantity: item.qty\n  })),\n  \n  // Packing list for warehouse\n  packingList: inventoryData.packingList,\n  \n  // Out of stock items for inventory manager\n  stockIssues: inventoryData.outOfStockItems,\n  \n  // Summary statistics\n  summary: inventoryData.orderSummary,\n  \n  // Processing flags\n  readyForShipping: inventoryData.allInStock,\n  requiresRestocking: !inventoryData.allInStock,\n  \n  // Additional fields for webhook response\n  itemsInPacking: inventoryData.orderSummary.totalItemsInPacking,\n  itemsOutOfStock: inventoryData.orderSummary.totalItemsOutOfStock,\n  allInStock: inventoryData.allInStock\n};\n\nreturn [{\n  json: fulfillmentRecord\n}];"
+      },
+      "name": "Process Order",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -1088,
+        320
+      ],
+      "id": "99b49827-2b9f-4da0-8051-d0bd6f4e91fa"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "523658a2-893b-4365-908d-34222225aebc",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "SUCCESS",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Check Stock Status",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -864,
+        320
+      ],
+      "id": "292ac705-ba21-4ffd-a9ab-30d578949869"
+    },
+    {
+      "parameters": {
+        "sendTo": "tahir12721@gmail.com",
+        "subject": "=✅ Order Ready for Fulfillment - {{ $json.orderId }}",
+        "message": "=<h2>🎯 ORDER FULFILLMENT NOTIFICATION</h2>\n\n<h3>Order Details:</h3>\n<ul>\n<li><strong>Order ID:</strong> {{ $json.orderId }}</li>\n<li><strong>Date:</strong> {{ $json.orderDate }}</li>\n<li><strong>Status:</strong> ✅ ALL ITEMS IN STOCK</li>\n</ul>\n\n<h3>📦 PACKING LIST:</h3>\n<table border=\"1\" style=\"border-collapse: collapse; width: 100%;\">\n<tr style=\"background-color: #f2f2f2;\">\n<th>SKU</th>\n<th>Product Name</th>\n<th>Quantity to Pack</th>\n<th>Current Stock</th>\n</tr>\n{{ $json.packingList.map(item => `<tr>\n<td>${item.sku}</td>\n<td>${item.productName}</td>\n<td>${item.quantity} units</td>\n<td>${item.availableStock} units</td>\n</tr>`).join('') }}\n</table>\n\n<h3>📊 ORDER SUMMARY:</h3>\n<ul>\n<li><strong>Total Items to Pack:</strong> {{ $json.summary.totalItemsInPacking }} units</li>\n<li><strong>Number of Different Products:</strong> {{ $json.summary.uniqueSkusInPacking }}</li>\n</ul>\n\n<h3>🚀 NEXT ACTIONS:</h3>\n<ul>\n<li>✓ Begin picking and packing immediately</li>\n<li>✓ Update inventory system after fulfillment</li>\n<li>✓ Generate shipping labels</li>\n<li>✓ Prepare for dispatch</li>\n</ul>\n\n<hr>\n<p><em>This order is ready for immediate processing</em></p>",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -640,
+        240
+      ],
+      "id": "5724052e-b22d-4993-9356-2f40963cec5a",
+      "name": "Email Warehouse Team",
+      "webhookId": "b8770bc1-6477-4840-bdb6-74804779947a",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "TKYkoR6jrznSHPYl",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "tahir12721@gmail.com",
+        "subject": "=🚨 URGENT: Stock Alert - {{ $json.orderId }}",
+        "message": "=<h2>⚠️ INVENTORY ALERT - IMMEDIATE ACTION REQUIRED</h2>\n\n<h3>Order Details:</h3>\n<ul>\n<li><strong>Order ID:</strong> {{ $json.orderId }}</li>\n<li><strong>Date:</strong> {{ $json.orderDate }}</li>\n<li><strong>Status:</strong> ❌ STOCK ISSUES DETECTED</li>\n</ul>\n\n<h3>🔴 OUT OF STOCK ITEMS:</h3>\n<table border=\"1\" style=\"border-collapse: collapse; width: 100%;\">\n<tr style=\"background-color: #ffebee;\">\n<th>SKU</th>\n<th>Product Name</th>\n<th>Requested</th>\n<th>Available</th>\n<th>Shortage</th>\n</tr>\n{{ $json.stockIssues.map(item => `<tr>\n<td>${item.sku}</td>\n<td>${item.productName}</td>\n<td>${item.requested} units</td>\n<td>${item.available} units</td>\n<td style=\"color: red; font-weight: bold;\">${item.shortage} units</td>\n</tr>`).join('') }}\n</table>\n\n<h3>📊 IMPACT SUMMARY:</h3>\n<ul>\n<li><strong>Total Items Short:</strong> {{ $json.summary.totalItemsOutOfStock }} units</li>\n<li><strong>Number of Products Affected:</strong> {{ $json.summary.uniqueSkusOutOfStock }}</li>\n</ul>\n\n{{ $json.summary.totalItemsInPacking > 0 ? `<h3>✅ ITEMS AVAILABLE FOR PARTIAL FULFILLMENT:</h3>\n<table border=\"1\" style=\"border-collapse: collapse; width: 100%;\">\n<tr style=\"background-color: #e8f5e8;\">\n<th>SKU</th>\n<th>Product Name</th>\n<th>Available Quantity</th>\n</tr>\n${$json.packingList.map(item => `<tr>\n<td>${item.sku}</td>\n<td>${item.productName}</td>\n<td>${item.quantity} units</td>\n</tr>`).join('')}\n</table>\n\n` : '' }}<h3>🚨 REQUIRED ACTIONS:</h3>\n<ol>\n<li>⚡ <strong>Check with suppliers</strong> for immediate restocking</li>\n<li>📞 <strong>Contact customer</strong> about delivery delays</li>\n<li>🔄 <strong>Consider offering</strong> product substitutions</li>\n<li>📈 <strong>Prioritize restocking</strong> of high-demand items</li>\n<li>📋 <strong>Update inventory</strong> management system</li>\n</ol>\n\n<hr>\n<p style=\"color: red; font-weight: bold;\">⏰ Time-sensitive: Customer is waiting for order confirmation</p>",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -640,
+        416
+      ],
+      "id": "9d2d3a5b-774c-4ebc-b9f5-c66954dc407d",
+      "name": "Email Inventory Manager",
+      "webhookId": "3275416b-415d-4c77-b45c-217267c4c0a5",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "TKYkoR6jrznSHPYl",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "# E-commerce Order Processor Documentation\n\n## Overview\nThe E-commerce Order Processor is designed to automate the order fulfillment process for an online store. It streamlines operations by checking stock levels, creating packing lists, and notifying the warehouse team about order statuses.\n\n## Core Requirements\n1. **Trigger**: The process begins with a webhook that receives new order data from the online store.\n2. **Inventory Check**: For each item in the order, the system checks its stock level using a Google Sheet as the inventory database.\n3. **Logic & AI**: An IF node evaluates whether all items are in stock. If any items are out of stock, an email is drafted to notify the inventory manager.\n4. **Data Management**: If all items are available, a new record is created for fulfillment, which includes a formatted packing list.\n5. **Notification**: The system sends messages to a messaging app and emails the warehouse team with the order details.\n\n## Workflow Explanation\n- **Order Webhook**: Receives incoming order data when a customer completes a purchase.\n- **Parse Order Items**: Validates and processes the order items to ensure they contain necessary information (SKU and quantity).\n- **Get Inventory**: Fetches current stock data from a Google Sheet.\n- **Inventory Check**: Compares ordered items against available stock to determine if they can be fulfilled.\n- **All Items In Stock?**: Decides whether all items are available for fulfillment.\n- **Process Order**: Creates a detailed fulfillment record, including packing lists and stock issues.\n- **Check Stock Status**: Determines the order status and triggers appropriate notifications.\n- **Email Notifications**: Sends an email to the warehouse team if the order is ready and to the inventory manager if there are stock issues.\n- **Respond to Webhook**: Sends a response back to the original webhook with the order status.\n\n",
+        "height": 624,
+        "width": 1040
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -2240,
+        -432
+      ],
+      "typeVersion": 1,
+      "id": "7432afd0-ed62-48df-819a-7215da482210",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "## Testing the Workflow\nYou can test the workflow using the following links:\n\n- **In Stock Test**: [Test In Stock](http://localhost:5678/webhook-test/order-webhook?items=[{%22sku%22:%22PROD001%22,%22qty%22:2},{%22sku%22:%22PROD012%22,%22qty%22:3}])\n- **Out of Stock Test**: [Test Out of Stock](http://localhost:5678/webhook-test/order-webhook?items=[{%22sku%22:%22PROD003%22,%22qty%22:1},{%22sku%22:%22PROD014%22,%22qty%22:2}])\n\n## Conclusion\nThe E-commerce Order Processor enhances operational efficiency by automating critical tasks in the order fulfillment process, ensuring timely communication and effective stock management.\n",
+        "height": 624,
+        "width": 976
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -1168,
+        -432
+      ],
+      "typeVersion": 1,
+      "id": "6edfa469-6951-4913-95c1-e110dabd8122",
+      "name": "Sticky Note1"
+    }
+  ],
+  "connections": {
+    "Parse Order Items": {
+      "main": [
+        [
+          {
+            "node": "Get Inventory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Order Webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse Order Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All Items In Stock?": {
+      "main": [
+        [
+          {
+            "node": "Process Order",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inventory Check": {
+      "main": [
+        [
+          {
+            "node": "All Items In Stock?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Inventory": {
+      "main": [
+        [
+          {
+            "node": "Inventory Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Order": {
+      "main": [
+        [
+          {
+            "node": "Check Stock Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Stock Status": {
+      "main": [
+        [
+          {
+            "node": "Email Warehouse Team",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Email Inventory Manager",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Warehouse Team": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Inventory Manager": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "5eadc598b9fd65896a0ce144d11cadefa0fa5b7a72f639bb8082ca8f8a625be0"
+  }
+}
