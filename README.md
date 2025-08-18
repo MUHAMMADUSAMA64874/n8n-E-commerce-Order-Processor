@@ -50,6 +50,26 @@ It validates incoming orders, checks inventory, generates packing lists, and not
 
 ![Workflow](https://github.com/MUHAMMADUSAMA64874/n8n-E-commerce-Order-Processor/blob/main/workflow.png)
 
+---
+
+## 🎥 Demo Video
+
+<p align="center">
+  <!-- Thumbnail -->
+  <img src="https://img.freepik.com/free-vector/video-player-template-with-play-button_23-2148295100.jpg" 
+       alt="Workflow Demo Thumbnail" width="640" style="border-radius:12px;"/>
+</p>
+
+<p align="center">
+  <!-- Play button link -->
+  <a href="https://drive.google.com/file/d/15bqym7sQ8mlB7Xq0pf7rTLKltQKfQTZe/preview" target="_blank" 
+     style="font-size:20px; text-decoration:none; font-weight:bold;">
+    ▶ Watch Video
+  </a>
+</p>
+
+
+
 ```mermaid
 flowchart TD
     A[Order Webhook] --> B[Parse Order Items]
