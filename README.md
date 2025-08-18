@@ -33,7 +33,6 @@ It validates incoming orders, checks inventory, generates packing lists, and not
 4. **Inventory Check** → Compares requested vs. available stock.  
 
 5. **All Items In Stock?** → IF condition to branch logic.  
-   ![Mandatory](https://github.com/MUHAMMADUSAMA64874/n8n-E-commerce-Order-Processor/blob/main/madatory.json)
 
 6. **Email Notifications** →  
    - `Email Warehouse Team` (all items in stock).  
