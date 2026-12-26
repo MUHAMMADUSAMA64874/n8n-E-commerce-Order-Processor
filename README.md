@@ -69,19 +69,3 @@ flowchart TD
 ![Workflow overview](workflow.png)
 
 </details>
-
-## 🎥 Demo Video
-
-<p align="center">
-  <!-- Thumbnail -->
-  <img src="https://img.freepik.com/free-vector/video-player-template-with-play-button_23-2148295100.jpg"
-       alt="Workflow Demo Thumbnail" width="640" style="border-radius:12px;"/>
-</p>
-
-<p align="center">
-  <!-- Play button link -->
-  <a href="https://drive.google.com/file/d/15bqym7sQ8mlB7Xq0pf7rTLKltQKfQTZe/preview" target="_blank"
-     style="font-size:20px; text-decoration:none; font-weight:bold;">
-    ▶ Watch Video
-  </a>
-</p>
