@@ -2,7 +2,7 @@
   "nodes": [
     {
       "parameters": {
-        "functionCode": "let rawItems = $json.query?.items;\n\n// If no items, stop\nif (!rawItems) {\n  throw new Error(\"'items' field is missing in the query parameters\");\n}\n\n// Parse if it's a string\nif (typeof rawItems === \"string\") {\n  try {\n    rawItems = JSON.parse(rawItems);\n  } catch (error) {\n    throw new Error(\"'items' is not valid JSON\");\n  }\n}\n\n// Ensure it's an array\nif (!Array.isArray(rawItems)) {\n  throw new Error(\"'items' must be an array\");\n}\n\n// Validate each item\nconst validatedItems = rawItems.map(item => {\n  if (!item.sku || !item.qty) {\n    throw new Error(\"Each item must have 'sku' and 'qty' properties\");\n  }\n  if (isNaN(Number(item.qty))) {\n    throw new Error(`Quantity for SKU ${item.sku} must be a number`);\n  }\n  return {\n    sku: String(item.sku).trim(),\n    qty: Math.max(0, Number(item.qty))\n  };\n});\n\n// Map into n8n items\nreturn validatedItems.map(item => ({\n  json: item\n}));"
+        "functionCode": "let rawItems = $json.query?.items;\n\n// If no items, stop\nif (!rawItems) {\n  throw new Error(\"'items' field is missing in the query parameters\");\n}\n\n// Parse if it's a string\nif (typeof rawItems === \"string\") {\n  try {\n    rawItems = JSON.parse(rawItems);\n  } catch (error) {\n    throw new Error(\"'items' is not valid JSON\");\n  }\n}\n\nif (!Array.isArray(rawItems) || rawItems.length === 0) {\n  throw new Error(\"'items' must be a nonempty array\");\n}\n\nlet total = 0;\nreturn rawItems.map(item => {\n  if (!item || typeof item.sku !== 'string' || !item.sku.trim()) {\n    throw new Error(\"Each item needs a nonempty sku\");\n  }\n  const qty = typeof item.qty === 'string' ? Number(item.qty) : item.qty;\n  if (!Number.isSafeInteger(qty) || qty <= 0 || !Number.isSafeInteger(total + qty)) {\n    throw new Error(\"Each qty and the order total must be positive safe integers\");\n  }\n  total += qty;\n  return { json: { sku: item.sku.trim(), qty } };\n});"
       },
       "name": "Parse Order Items",
       "type": "n8n-nodes-base.function",
@@ -56,20 +56,11 @@
           "conditions": [
             {
               "id": "00db122c-33e3-4e98-b023-0e74b66025f9",
-              "leftValue": "={{ $json.packingList[0].quantity }}",
-              "rightValue": 0,
-              "operator": {
-                "type": "number",
-                "operation": "gt"
-              }
-            },
-            {
-              "id": "71eaf524-e8f1-4065-acd8-4b89390c377f",
-              "leftValue": "={{ $json.outOfStockItems[0] }}",
+              "leftValue": "={{ $json.allInStock }}",
               "rightValue": "",
               "operator": {
-                "type": "string",
-                "operation": "exists",
+                "type": "boolean",
+                "operation": "true",
                 "singleValue": true
               }
             }
@@ -89,7 +80,7 @@
     },
     {
       "parameters": {
-        "functionCode": "// Get inventory from Google Sheets\nconst inventory = $items(\"Get Inventory\")\n  .map(item => item.json)\n  .filter(item => typeof item.SKU === 'string' && item.SKU.trim() !== '');\n\n// Get ordered items\nconst orderItems = $items(\"Parse Order Items\")\n  .map(item => item.json)\n  .filter(item => typeof item.sku === 'string' && item.sku.trim() !== '' && Number(item.qty) > 0);\n\n// Initialize tracking variables\nlet packingList = [];\nlet outOfStockItems = [];\nlet allInStock = true;\n\n// Process each ordered item\norderItems.forEach(orderItem => {\n  // Find matching inventory item (case-insensitive)\n  const invItem = inventory.find(inv => \n    inv.SKU.toUpperCase().trim() === orderItem.sku.toUpperCase().trim()\n  );\n  \n  if (invItem) {\n    const currentStock = Number(invItem.Stock) || 0;\n    const requestedQty = Number(orderItem.qty);\n    \n    if (currentStock >= requestedQty) {\n      // Item is in stock - add to packing list\n      packingList.push({\n        sku: invItem.SKU,\n        productName: invItem['Product Name'],\n        quantity: requestedQty,\n        availableStock: currentStock\n      });\n    } else {\n      // Item is out of stock or insufficient quantity\n      allInStock = false;\n      outOfStockItems.push({\n        sku: invItem.SKU,\n        productName: invItem['Product Name'],\n        requested: requestedQty,\n        available: currentStock,\n        shortage: requestedQty - currentStock\n      });\n    }\n  } else {\n    // SKU not found in inventory\n    allInStock = false;\n    outOfStockItems.push({\n      sku: orderItem.sku,\n      productName: 'UNKNOWN PRODUCT',\n      requested: orderItem.qty,\n      available: 0,\n      shortage: orderItem.qty\n    });\n  }\n});\n\n// Calculate totals\nconst totalItemsOrdered = orderItems.reduce((sum, item) => sum + Number(item.qty), 0);\nconst totalItemsInPacking = packingList.reduce((sum, item) => sum + item.quantity, 0);\nconst totalItemsOutOfStock = outOfStockItems.reduce((sum, item) => sum + item.shortage, 0);\n\nreturn [{\n  json: {\n    allInStock,\n    packingList,\n    outOfStockItems,\n    orderSummary: {\n      totalItemsOrdered,\n      totalItemsInPacking,\n      totalItemsOutOfStock,\n      uniqueSkusOrdered: orderItems.length,\n      uniqueSkusInPacking: packingList.length,\n      uniqueSkusOutOfStock: outOfStockItems.length\n    }\n  }\n}];"
+        "functionCode": "// Get inventory from Google Sheets\nconst inventory = $items(\"Get Inventory\")\n  .map(item => item.json)\n  .filter(item => typeof item.SKU === 'string' && item.SKU.trim() !== '');\n\n// Check each product once, even if an order includes several lines for it.\nconst bySku = new Map();\nfor (const { json: { sku, qty } } of $items(\"Parse Order Items\")) {\n  const key = sku.toUpperCase();\n  const existing = bySku.get(key);\n  if (existing) existing.qty += qty;\n  else bySku.set(key, { sku, qty });\n}\nconst orderItems = Array.from(bySku.values());\n\n// Initialize tracking variables\nlet packingList = [];\nlet outOfStockItems = [];\nlet allInStock = true;\n\n// Process each ordered item\norderItems.forEach(orderItem => {\n  // Find matching inventory item (case-insensitive)\n  const invItem = inventory.find(inv => \n    inv.SKU.toUpperCase().trim() === orderItem.sku.toUpperCase().trim()\n  );\n  \n  if (invItem) {\n    const currentStock = Number(invItem.Stock) || 0;\n    const requestedQty = Number(orderItem.qty);\n    \n    if (currentStock >= requestedQty) {\n      // Item is in stock - add to packing list\n      packingList.push({\n        sku: invItem.SKU,\n        productName: invItem['Product Name'],\n        quantity: requestedQty,\n        availableStock: currentStock\n      });\n    } else {\n      // Item is out of stock or insufficient quantity\n      allInStock = false;\n      outOfStockItems.push({\n        sku: invItem.SKU,\n        productName: invItem['Product Name'],\n        requested: requestedQty,\n        available: currentStock,\n        shortage: requestedQty - currentStock\n      });\n    }\n  } else {\n    // SKU not found in inventory\n    allInStock = false;\n    outOfStockItems.push({\n      sku: orderItem.sku,\n      productName: 'UNKNOWN PRODUCT',\n      requested: orderItem.qty,\n      available: 0,\n      shortage: orderItem.qty\n    });\n  }\n});\n\n// Calculate totals\nconst totalItemsOrdered = orderItems.reduce((sum, item) => sum + Number(item.qty), 0);\nconst totalItemsInPacking = packingList.reduce((sum, item) => sum + item.quantity, 0);\nconst totalItemsOutOfStock = outOfStockItems.reduce((sum, item) => sum + item.shortage, 0);\n\nreturn [{\n  json: {\n    allInStock,\n    packingList,\n    outOfStockItems,\n    orderSummary: {\n      totalItemsOrdered,\n      totalItemsInPacking,\n      totalItemsOutOfStock,\n      uniqueSkusOrdered: orderItems.length,\n      uniqueSkusInPacking: packingList.length,\n      uniqueSkusOutOfStock: outOfStockItems.length\n    }\n  }\n}];"
       },
       "name": "Inventory Check",
       "type": "n8n-nodes-base.function",

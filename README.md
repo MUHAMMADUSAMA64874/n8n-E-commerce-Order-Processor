@@ -1,74 +1,50 @@
-# 🛒 E-commerce Order Processor (n8n Workflow)
+# E-commerce order processor for n8n
 
-The **E-commerce Order Processor** is an automated workflow built in **[n8n](https://n8n.io/)** that streamlines order fulfillment for online stores.  
-It validates incoming orders, checks inventory, generates packing lists, and notifies the warehouse/inventory teams automatically.
+Check a shopping cart against a Google Sheets inventory. A complete order produces a packing list for the warehouse. A shortage or unknown product routes the order to the inventory manager. The workflow reads stock only. It does not reserve units or write stock changes back to Sheets.
 
----
+## Try four orders offline
 
-## 🚀 Features
+With Node.js 20 or later installed, run this command from a trusted checkout of the repository.
 
-- ✅ **Webhook Trigger** – Receives new order requests in real time.  
-- ✅ **Order Validation** – Ensures all items have valid `SKU` and `qty`.  
-- ✅ **Google Sheets Integration** – Uses a Google Sheet as the live inventory database.  
-- ✅ **Inventory Check** – Matches ordered items with available stock.  
-- ✅ **Dynamic Decision Making** – Detects stock shortages and classifies orders.  
-- ✅ **Email Notifications** –  
-  - Sends **packing list** to the warehouse team (if all items are in stock).  
-  - Sends **stock alerts** to the inventory manager (if items are missing).  
-- ✅ **Webhook Response** – Returns a structured JSON response with status & order ID.
+```sh
+node --test test/orders.test.cjs
+```
 
----
+No installation, account or network access is required. The tests run the three JavaScript Function nodes from [the workflow export](madatory.json) with sample data. They also check the field names and routes in the workflow. They do not start n8n, send email or access Google Sheets.
 
-## ⚙️ Workflow Overview
+[Sample inventory and requests](examples/orders.json) use five coffee mugs and two tea tins. Each order starts from that same inventory.
 
-### Core Steps
+| Order | Status | Units on packing list | Units short | Destination |
+| --- | --- | ---: | ---: | --- |
+| Two mugs and two tea tins | `SUCCESS` | 4 | 0 | Warehouse |
+| One mug and four tea tins | `PARTIAL_STOCK` | 1 | 2 | Inventory manager |
+| Three mugs twice, with different spacing and case | `PARTIAL_STOCK` | 0 | 1 | Inventory manager |
+| Two units of an unknown product | `PARTIAL_STOCK` | 0 | 2 | Inventory manager |
 
-1. **Order Webhook** → Receives incoming order (`items` parameter).  
+A product goes on the packing list only when its full requested quantity is available. The workflow combines repeated SKUs before checking stock and keeps the original order lines in the fulfillment record. It counts only the missing units as a shortage.
 
-2. **Parse Order Items** → Validates and structures order items.  
+## Prepare an inactive n8n import
 
-3. **Get Inventory** → Reads stock data from Google Sheets.  
-   ![Inventory](https://github.com/MUHAMMADUSAMA64874/n8n-E-commerce-Order-Processor/blob/main/inventory.png)
+The original export contains settings for its source instance. Generate a disconnected copy before importing.
 
-4. **Inventory Check** → Compares requested vs. available stock.  
+```sh
+node tools/prepare-import.cjs
+```
 
-5. **All Items In Stock?** → IF condition to branch logic.  
+This creates `order-demo.local.json` without copying credentials, original destinations, notes or webhook IDs. The script refuses to overwrite an existing copy. It leaves the original export unchanged.
 
-6. **Email Notifications** →  
-   - `Email Warehouse Team` (all items in stock).  
-     ![Order Fulfillment](https://github.com/MUHAMMADUSAMA64874/n8n-E-commerce-Order-Processor/blob/main/orderfullfill.png)  
-   - `Email Inventory Manager` (stock shortages).  
-     ![Urgent Stock](https://github.com/MUHAMMADUSAMA64874/n8n-E-commerce-Order-Processor/blob/main/urgentstock.png)
+1. Import **order-demo.local.json** into an isolated n8n workspace that supports the legacy Function and Google Sheets nodes. Keep the workflow inactive.
+2. For an offline exercise, use the automated tests above. For an integration test, use only test accounts. In **Get Inventory**, select a disposable spreadsheet and a test credential. Set columns A through C to `SKU`, `Product Name` and `Stock` in that order. Add one row per SKU using the values in the [sample inventory](examples/orders.json).
+3. Both Gmail nodes point to `demo@example.invalid`. Before an integration run, configure each with a test credential and an inbox you control. **A successful integration test sends one email.** Leave the workflow inactive and use the webhook test URL only.
+4. On **Order Webhook**, listen for a test event. In a GET request to its test URL, set the query parameter `items` to the JSON array below. Use your HTTP client's query parameter editor to encode the array once. Do not send a JSON body or the entire fixture file.
 
-7. **Respond to Webhook** → Sends back a JSON response.  
-   ![Webhook Status 1](https://github.com/MUHAMMADUSAMA64874/n8n-E-commerce-Order-Processor/blob/main/webhok%20status1.png)  
-   ![Webhook Status 2](https://github.com/MUHAMMADUSAMA64874/n8n-E-commerce-Order-Processor/blob/main/webhok%20status2.png)
+```json
+[{"sku":"MUG-01","qty":1},{"sku":"TEA-02","qty":4}]
+```
 
----
+The result should contain `status` equal to `PARTIAL_STOCK`, a `message` about the shortage and a generated `orderId` beginning with `ORD-`. The order should go to the inventory test inbox. A missing parameter, malformed JSON, an empty list, a blank SKU or an invalid quantity stops the parser before inventory lookup. These errors do not use the success response format.
 
-## 📊 Workflow Diagram (Simplified)
-
-![Workflow](https://github.com/MUHAMMADUSAMA64874/n8n-E-commerce-Order-Processor/blob/main/workflow.png)
-
----
-
-## 🎥 Demo Video
-
-<p align="center">
-  <!-- Thumbnail -->
-  <img src="https://img.freepik.com/free-vector/video-player-template-with-play-button_23-2148295100.jpg" 
-       alt="Workflow Demo Thumbnail" width="640" style="border-radius:12px;"/>
-</p>
-
-<p align="center">
-  <!-- Play button link -->
-  <a href="https://drive.google.com/file/d/15bqym7sQ8mlB7Xq0pf7rTLKltQKfQTZe/preview" target="_blank" 
-     style="font-size:20px; text-decoration:none; font-weight:bold;">
-    ▶ Watch Video
-  </a>
-</p>
-
-
+## How the workflow routes orders
 
 ```mermaid
 flowchart TD
@@ -76,7 +52,36 @@ flowchart TD
     B --> C[Get Inventory]
     C --> D[Inventory Check]
     D --> E{All Items In Stock?}
-    E -->|Yes| F[Email Warehouse Team]
-    E -->|No| G[Email Inventory Manager]
-    F --> H[Respond to Webhook]
-    G --> H[Respond to Webhook]
+    E -->|Yes| F[Process Order]
+    E -->|No| F
+    F --> G{Check Stock Status}
+    G -->|SUCCESS| H[Email Warehouse Team]
+    G -->|PARTIAL_STOCK| I[Email Inventory Manager]
+    H --> J[Respond to Webhook]
+    I --> J
+```
+
+<details>
+<summary>Original workflow screenshots</summary>
+
+[Inventory](inventory.png) · [Packing list](orderfullfill.png) · [Stock alert](urgentstock.png) · [Webhook response 1](webhok%20status1.png) · [Webhook response 2](webhok%20status2.png)
+
+![Workflow overview](workflow.png)
+
+</details>
+
+## 🎥 Demo Video
+
+<p align="center">
+  <!-- Thumbnail -->
+  <img src="https://img.freepik.com/free-vector/video-player-template-with-play-button_23-2148295100.jpg"
+       alt="Workflow Demo Thumbnail" width="640" style="border-radius:12px;"/>
+</p>
+
+<p align="center">
+  <!-- Play button link -->
+  <a href="https://drive.google.com/file/d/15bqym7sQ8mlB7Xq0pf7rTLKltQKfQTZe/preview" target="_blank"
+     style="font-size:20px; text-decoration:none; font-weight:bold;">
+    ▶ Watch Video
+  </a>
+</p>
