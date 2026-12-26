@@ -1,0 +1,28 @@
+{
+  "inventory": [
+    { "SKU": "MUG-01", "Product Name": "Coffee mug", "Stock": 5 },
+    { "SKU": "TEA-02", "Product Name": "Tea tin", "Stock": 2 }
+  ],
+  "orders": [
+    {
+      "name": "Ready to pack",
+      "items": [{ "sku": "MUG-01", "qty": 2 }, { "sku": "TEA-02", "qty": 2 }],
+      "expected": { "status": "SUCCESS", "packed": 4, "missing": 0, "route": "Email Warehouse Team" }
+    },
+    {
+      "name": "One product is short",
+      "items": [{ "sku": "MUG-01", "qty": 1 }, { "sku": "TEA-02", "qty": 4 }],
+      "expected": { "status": "PARTIAL_STOCK", "packed": 1, "missing": 2, "route": "Email Inventory Manager" }
+    },
+    {
+      "name": "Two lines exceed the stock of one SKU",
+      "items": [{ "sku": " mug-01 ", "qty": 3 }, { "sku": "MUG-01", "qty": 3 }],
+      "expected": { "status": "PARTIAL_STOCK", "packed": 0, "missing": 1, "route": "Email Inventory Manager" }
+    },
+    {
+      "name": "Unknown product",
+      "items": [{ "sku": "BOOK-03", "qty": 2 }],
+      "expected": { "status": "PARTIAL_STOCK", "packed": 0, "missing": 2, "route": "Email Inventory Manager" }
+    }
+  ]
+}
